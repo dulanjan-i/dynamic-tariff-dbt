@@ -128,3 +128,51 @@ class Assumptions:
 A = Assumptions()
 
 
+# --------------------------------------------------------------------------------------
+# Calendar helpers
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Calendar:
+    """Local-time view of a gap-free UTC hourly axis."""
+
+    hours_utc: np.ndarray  # datetime64[s], UTC
+    local_date: np.ndarray  # int, proleptic Gregorian ordinal of the Europe/Berlin date
+    local_hour: np.ndarray  # int, 0..23 in Europe/Berlin
+    weekend: np.ndarray  # bool
+    day_of_year: np.ndarray  # int, 1..366 (local date)
+    month_index: np.ndarray  # int, months since the first local month of the period
+
+    @property
+    def n_hours(self) -> int:
+        return len(self.hours_utc)
+
+
+def build_calendar(hours_utc: np.ndarray) -> Calendar:
+    hours_utc = np.asarray(hours_utc, dtype="datetime64[s]")
+    steps = np.diff(hours_utc).astype(int)
+    if len(hours_utc) == 0 or (steps != 3600).any():
+        raise ValueError("price hours must be a non-empty, gap-free, strictly hourly UTC series")
+    local = [
+        datetime.fromtimestamp(int(t), tz=timezone.utc).astimezone(LOCAL_TZ)
+        for t in hours_utc.astype("int64")
+    ]
+    if local[0].hour != 0:
+        raise ValueError(f"series must start at midnight Europe/Berlin, got {local[0].isoformat()}")
+    first = local[0]
+    return Calendar(
+        hours_utc=hours_utc,
+        local_date=np.array([x.toordinal() for x in local]),
+        local_hour=np.array([x.hour for x in local]),
+        weekend=np.array([x.weekday() >= 5 for x in local]),
+        day_of_year=np.array([x.timetuple().tm_yday for x in local]),
+        month_index=np.array([(x.year - first.year) * 12 + x.month - first.month for x in local]),
+    )
+
+
+def month_bounds(first_local_date: date, month_idx: int) -> tuple[date, date]:
+    """First and last calendar day of the month ``month_idx`` months after the period start."""
+    y, m = divmod(first_local_date.year * 12 + first_local_date.month - 1 + month_idx, 12)
+    m += 1
+    return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
+
+
