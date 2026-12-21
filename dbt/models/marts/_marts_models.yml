@@ -1,0 +1,270 @@
+version: 2
+
+models:
+  # ---------------------------------------------------------------- dimensions
+  - name: dim_date
+    description: >
+      Calendar dimension. Grain: one row per Europe/Berlin calendar day of the study period.
+      Public holidays are nationwide only (no regional holidays).
+    columns:
+      - name: date_day
+        description: The Berlin calendar date. Primary key.
+        data_tests: [unique, not_null]
+      - name: year_number
+        description: Calendar year.
+        data_tests: [not_null]
+      - name: month_number
+        description: Calendar month, 1 to 12.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], quote: false}}
+      - name: month_start_date
+        description: First day of the month the date is in. Used as the month key in `fct_monthly_bill`.
+        data_tests: [not_null]
+      - name: month_end_date
+        description: Last day of the month the date is in.
+        data_tests: [not_null]
+      - name: day_of_week_iso
+        description: ISO weekday, 1 = Monday to 7 = Sunday.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [1, 2, 3, 4, 5, 6, 7], quote: false}}
+      - name: day_name
+        description: English weekday name.
+      - name: is_weekend
+        description: True on Saturday and Sunday.
+        data_tests: [not_null]
+      - name: is_public_holiday
+        description: True on a nationwide German public holiday.
+        data_tests: [not_null]
+      - name: public_holiday_name
+        description: Name of the holiday. Null on other days.
+      - name: hours_in_day
+        description: Number of hours in the Berlin day, 23 on the spring DST change, 25 on the autumn one, else 24.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [23, 24, 25], quote: false}}
+      - name: is_dst_change_day
+        description: True when the day does not have 24 hours.
+        data_tests: [not_null]
+
+  - name: dim_hour
+    description: >
+      Hour dimension. Grain: one row per UTC hour of the study period. The UTC instant is the key,
+      because the local wall-clock time repeats once a year.
+    columns:
+      - name: hour_utc
+        description: Start of the hour as a UTC instant. Primary key.
+        data_tests: [unique, not_null]
+      - name: hour_local
+        description: Europe/Berlin wall-clock time. Not unique on its own.
+        data_tests: [not_null]
+      - name: local_date
+        description: Berlin calendar date of the hour.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_date'), field: date_day}}
+      - name: hour_of_day_local
+        description: Hour of the Berlin day, 0 to 23.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], quote: false}}
+      - name: utc_offset_hours
+        description: 1 (CET) or 2 (CEST).
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [1, 2], quote: false}}
+      - name: is_summer_time
+        description: True while Berlin is on CEST (offset 2).
+        data_tests: [not_null]
+      - name: is_repeated_hour
+        description: True for the second pass through the same wall-clock hour on the autumn DST change.
+        data_tests: [not_null]
+
+  - name: dim_tariff
+    description: >
+      SYNTHETIC tariffs. Grain: one row per tariff (one dynamic, one fixed).
+    columns:
+      - name: tariff_id
+        description: Tariff identifier. Primary key.
+        data_tests: [unique, not_null]
+      - name: tariff_type
+        description: "`dynamic` or `fixed`."
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ["dynamic", "fixed"]}}
+      - name: tariff_name
+        description: Human-readable tariff name.
+      - name: is_dynamic
+        description: True for the dynamic tariff.
+        data_tests: [not_null]
+      - name: surcharge_ct_per_kwh
+        description: Dynamic tariff only. ct/kWh added to the day-ahead price.
+      - name: flat_price_ct_per_kwh
+        description: Fixed tariff only. Flat energy price in ct/kWh.
+      - name: monthly_base_fee_eur
+        description: Monthly base fee in EUR.
+        data_tests: [not_null]
+
+  - name: dim_household
+    description: >
+      SYNTHETIC households. Grain: one row per household.
+    columns:
+      - name: household_id
+        description: Household identifier. Primary key.
+        data_tests: [unique, not_null]
+      - name: postcode_region
+        description: Random two-digit region code. Not real geography.
+      - name: household_size
+        description: Number of people, 1 to 5.
+      - name: has_ev
+        description: Has an electric vehicle with a home wallbox.
+      - name: has_heat_pump
+        description: Has a heat pump.
+      - name: has_battery
+        description: Has a battery. Stored only, it does not influence the generated consumption.
+      - name: has_flexible_load
+        description: True when the household has an EV or a heat pump, the loads that can be shifted.
+        data_tests: [not_null]
+
+  - name: dim_contract
+    description: >
+      SYNTHETIC contracts. Grain: one row per contract. A household has one or more contracts over time,
+      never overlapping. `valid_from` and `valid_to` are Berlin calendar dates, both inclusive.
+    columns:
+      - name: contract_id
+        description: Contract identifier. Primary key.
+        data_tests: [unique, not_null]
+      - name: household_id
+        description: Household that holds the contract.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_household'), field: household_id}}
+      - name: tariff_id
+        description: Tariff the contract is on.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_tariff'), field: tariff_id}}
+      - name: tariff_type
+        description: Type of that tariff, `dynamic` or `fixed`.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ["dynamic", "fixed"]}}
+      - name: valid_from
+        description: First day of the contract, always the 1st of a month.
+        data_tests: [not_null]
+      - name: valid_to
+        description: Last day of the contract, always a month end. Null while the contract is still running.
+      - name: is_open_ended
+        description: True when `valid_to` is null.
+        data_tests: [not_null]
+      - name: monthly_base_fee_eur
+        description: Monthly base fee in EUR, fixed at signing.
+        data_tests: [not_null]
+      - name: contract_sequence_number
+        description: 1 for the household's first contract, 2 after a re-sign, and so on.
+        data_tests: [not_null]
+      - name: is_latest_contract
+        description: True for the household's most recent contract.
+        data_tests: [not_null]
+
+  # --------------------------------------------------------------------- facts
+  - name: fct_hourly_price
+    description: >
+      REAL day-ahead prices. Grain: one row per bidding zone per UTC hour.
+      The series must have no missing or duplicate hours, which tests check against `dim_hour`.
+    columns:
+      - name: bidding_zone
+        description: Bidding zone code, `DE-LU`.
+        data_tests: [not_null]
+      - name: hour_utc
+        description: Start of the hour as a UTC instant. Together with `bidding_zone` the key.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_hour'), field: hour_utc}}
+      - name: price_eur_per_mwh
+        description: Day-ahead price in EUR per MWh. Can be negative.
+        data_tests: [not_null]
+      - name: price_ct_per_kwh
+        description: The same price in ct per kWh (EUR/MWh divided by 10).
+        data_tests: [not_null]
+      - name: rolling_7d_avg_price_eur_per_mwh
+        description: Average of the last 168 hourly prices including this hour. Null for the first 167 hours.
+
+  - name: fct_hourly_consumption
+    description: >
+      SYNTHETIC smart-meter consumption. Grain: one row per household per UTC hour, only while a
+      contract is active.
+    columns:
+      - name: household_id
+        description: Household that was metered. Together with `hour_utc` the key.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_household'), field: household_id}}
+      - name: hour_utc
+        description: Start of the hour as a UTC instant.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_hour'), field: hour_utc}}
+      - name: contract_id
+        description: Contract active for the household on that Berlin day.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_contract'), field: contract_id}}
+      - name: consumption_kwh
+        description: Energy consumed in the hour in kWh. Never negative.
+        data_tests: [not_null]
+
+  - name: fct_monthly_bill
+    description: >
+      SYNTHETIC bills computed from real prices. Grain: one row per contract per Berlin calendar month
+      in which the contract is active. The "dynamic only" columns are null for fixed contracts.
+      `savings_from_shifting_eur` compares the household's own consumption timing with the monthly
+      market average. It is the effect of the assumed shifting behaviour, not a finding about real customers.
+    columns:
+      - name: contract_id
+        description: Contract. Together with `month_start_date` the key.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_contract'), field: contract_id}}
+      - name: household_id
+        description: Household that holds the contract.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_household'), field: household_id}}
+      - name: tariff_id
+        description: Tariff of the contract.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_tariff'), field: tariff_id}}
+      - name: month_start_date
+        description: First day of the Berlin calendar month.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_date'), field: date_day}}
+      - name: consumption_kwh
+        description: Energy consumed in the month in kWh. Null would mean a contract-month without readings.
+        data_tests: [not_null]
+      - name: avg_day_ahead_price_paid_eur_per_mwh
+        description: kWh-weighted day-ahead price of the consumption (exchange component only, no surcharge).
+        data_tests: [not_null]
+      - name: avg_day_ahead_price_eur_per_mwh
+        description: Simple average of the month's hourly day-ahead prices, the market average.
+        data_tests: [not_null]
+      - name: billed_energy_cost_eur
+        description: >
+          Energy the customer is billed for. Dynamic contracts: day-ahead cost plus surcharge. Fixed contracts:
+          kWh x flat price.
+        data_tests: [not_null]
+      - name: energy_cost_at_avg_price_eur
+        description: Dynamic only. Cost if the same kWh had been bought at the month's average price plus surcharge.
+      - name: savings_from_shifting_eur
+        description: >
+          Dynamic only. `energy_cost_at_avg_price_eur - billed_energy_cost_eur`. Positive when the household consumed
+          in hours cheaper than the monthly average, negative otherwise.
+      - name: base_fee_eur
+        description: Monthly base fee in EUR.
+        data_tests: [not_null]
+      - name: total_bill_eur
+        description: Billed energy cost plus base fee. No VAT. Basis for the revenue metric.
+        data_tests: [not_null]

@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: int_hour_spine
+    description: >
+      Every UTC hour of the study period, generated from the variables `study_start_local` and
+      `study_end_local`, not from loaded data, so missing data can be detected against it.
+      Grain: one row per UTC hour.
+    columns:
+      - name: hour_utc
+        description: Start of the hour as a UTC instant. Key.
+        data_tests: [unique, not_null]
+      - name: hour_local
+        description: Europe/Berlin wall-clock time. Repeats once a year, so not unique.
+      - name: local_date
+        description: Europe/Berlin calendar date of the hour.
+      - name: hour_of_day_local
+        description: Hour of the Berlin day, 0 to 23.
+      - name: utc_offset_hours
+        description: 1 (CET) or 2 (CEST).
+
+  - name: int_public_holidays
+    description: >
+      Nationwide German public holidays in the study period (regional holidays are not included).
+      Grain: one row per holiday date.
+    columns:
+      - name: holiday_date
+        description: Date of the holiday. Key.
+        data_tests: [unique, not_null]
+      - name: holiday_name
+        description: English name of the holiday.
+        data_tests: [not_null]
+
+  - name: int_meter_readings_with_contract
+    description: >
+      Meter readings with the contract that was active on that Berlin calendar day. Left join, so a
+      reading outside any contract keeps a null `contract_id` and fails a test.
+      Grain: one row per household per UTC hour.
+    columns:
+      - name: household_id
+        description: Household that was metered.
+      - name: hour_utc
+        description: Start of the hour as a UTC instant.
+      - name: local_date
+        description: Europe/Berlin calendar date of the hour.
+      - name: contract_id
+        description: Contract active for that household on that day. Null only if the data is inconsistent.
+      - name: tariff_id
+        description: Tariff of that contract.
+      - name: consumption_kwh
+        description: Energy consumed in the hour in kWh.
+
+  - name: int_hourly_day_ahead_cost
+    description: >
+      Exchange cost of each hour's consumption (kWh x day-ahead price), for every contract whatever
+      tariff it is on. It measures when the household consumed relative to the market.
+      Grain: one row per household per UTC hour.
+    columns:
+      - name: household_id
+        description: Household that was metered.
+      - name: hour_utc
+        description: Start of the hour as a UTC instant.
+      - name: contract_id
+        description: Contract active in that hour.
+      - name: tariff_id
+        description: Tariff of that contract.
+      - name: month_start_date
+        description: First day of the Berlin calendar month the hour falls in.
+      - name: consumption_kwh
+        description: Energy consumed in the hour in kWh.
+      - name: day_ahead_price_eur_per_mwh
+        description: Day-ahead price of that hour. Null only if the price is missing.
+      - name: day_ahead_cost_eur
+        description: consumption_kwh x day-ahead price / 1000, in EUR. Negative when the price is negative.

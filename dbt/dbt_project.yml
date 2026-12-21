@@ -12,6 +12,16 @@ test-paths: ["tests"]
 flags:
   send_anonymous_usage_stats: false
 
+vars:
+  # Study period as Europe/Berlin dates, end exclusive. Must match what the SMARD pipeline loaded.
+  study_start_local: "2024-01-01"
+  study_end_local: "2026-01-01"
+  bidding_zone: "DE-LU"
+  # Wide plausibility bounds for day-ahead prices. They guard against unit or parsing errors,
+  # they are not market rules.
+  price_min_eur_per_mwh: -500
+  price_max_eur_per_mwh: 4000
+
 clean-targets: ["target", "dbt_packages"]
 
 models:
@@ -19,3 +29,9 @@ models:
     staging:
       +materialized: view
       +schema: staging
+    intermediate:
+      +materialized: view
+      +schema: intermediate
+    marts:
+      +materialized: table
+      +schema: marts
