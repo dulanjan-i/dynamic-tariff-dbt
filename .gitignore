@@ -14,3 +14,5 @@ logs/
 
 # dlt secrets / local state
 .dlt/secrets.toml
+# dbt local user id
+.user.yml

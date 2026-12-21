@@ -10,4 +10,6 @@ All notable changes to this project are documented here. Format follows
 - dlt pipeline `pipelines/smard_prices.py`: hourly DE-LU day-ahead prices from SMARD into `raw_smard.day_ahead_prices_hourly`.
 - `scripts/generate_synthetic_data.py`: synthetic households, tariffs, contracts (with churn and re-signs) and hourly smart-meter consumption into `raw_synthetic.*`.
 - 26 data-free pytest tests for both.
-- README with data labelling, licensing caveat (SMARD wholesale-price licence under review, no price data committed) and the stated limits of the synthetic data.
+- README with data labelling, licensing caveat (SMARD wholesale-price licence under review, no price data committed) and the stated limits of the synthetic data.- dbt project in `dbt/` (dbt Core with dbt-duckdb, profile without secrets).
+- Staging views `stg_day_ahead_prices`, `stg_smart_meter_readings`, `stg_households`, `stg_tariffs`, `stg_contracts`, each with its grain in the YAML description. Time series carry `hour_utc`, `hour_local` (Europe/Berlin) and `utc_offset_hours`.
+- 40 dbt tests, including a DST-day test (23, 24 or 25 hours per local day) that fails for a fixed-offset conversion.

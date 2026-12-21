@@ -11,15 +11,15 @@ The prices are **real**. The households, contracts and meter readings are **synt
 star schema with documented grains, tests and semantic-layer metrics, so that one metric can be traced
 from the raw source to the report.
 
-> **Status: step 1 of the plan (ingestion and synthetic data) only.** There is no dbt project yet. Nothing
-> below the "What exists today" section is built, and no savings or revenue figure has been computed.
+> **Status: steps 1 and 2 of the plan (ingestion, synthetic data, dbt staging layer).** There are no
+> dimensions, facts or metrics yet, and no savings or revenue figure has been computed.
 
 ## What exists today
 
 | Step | Status |
 |---|---|
 | 1. dlt pipeline for SMARD prices, synthetic data generator, tests | done (this repo) |
-| 2. dbt project, staging models with explicit UTC / Europe/Berlin handling | not started |
+| 2. dbt project, staging models with explicit UTC / Europe/Berlin handling | done |
 | 3. Dimensions and facts with documented grain, dbt tests | not started |
 | 4. Semantic models and metrics, docs, CI | not started |
 | Stretch (Dagster, Metabase, BigQuery) | not planned yet |
@@ -51,13 +51,17 @@ pip install -r requirements-dev.txt
 python -m pipelines.smard_prices            # real prices, 2024-01-01 .. 2025-12-31 (Europe/Berlin)
 python -m scripts.generate_synthetic_data   # synthetic households, contracts, consumption
 pytest                                      # 26 tests, no network needed
+
+cd dbt && dbt build                         # 5 staging views, 40 dbt tests
 ```
 
 Both commands write to `data/warehouse.duckdb`. The price pipeline is idempotent (dlt `merge` on
 `bidding_zone, hour_utc`); the generator drops and recreates its own tables and is deterministic for a
 given `--seed` (default 42).
 
-The generator needs the prices first, because dynamic-tariff customers react to them.
+The generator needs the prices first, because dynamic-tariff customers react to them. dbt reads both
+(`raw_smard`, `raw_synthetic`) and writes the staging views to the schema `staging` in the same file.
+Run dbt from inside `dbt/`: the profile ([`dbt/profiles.yml`](dbt/profiles.yml)) has no secrets.
 
 ## Time handling
 
@@ -68,8 +72,12 @@ The generator needs the prices first, because dynamic-tariff customers react to 
   none missing.
 * Local days on DST changes have 23 or 25 hours (2024-03-31, 2024-10-27, 2025-03-30, 2025-10-26). The
   generator works on the UTC hour axis and derives local time from it, never the other way round, and
-  the tests cover the 23-hour and 25-hour days. The dbt staging models (step 2) will carry both
-  `hour_utc` and `hour_local`.
+  the tests cover the 23-hour and 25-hour days.
+* **Staging layer:** every staged time series carries `hour_utc` (the key), `hour_local` (Europe/Berlin
+  wall-clock time) and `utc_offset_hours` (1 or 2). The local time alone is not unique, because the hour
+  02:00 to 03:00 happens twice when clocks go back, so the offset keeps the two apart. The conversion
+  lives in one place, [`dbt/macros/time.sql`](dbt/macros/time.sql). Billing by local day or month needs
+  exactly this: a local day has 23, 24 or 25 hours.
 * **Resolution change:** the day-ahead market moved to 15-minute products on 2025-10-01. SMARD still
   serves an hourly series. For two sample weeks (one before, one after the change) I compared it with
   SMARD's 15-minute series: the hourly value equals the mean of the four quarter-hours (maximum
@@ -121,7 +129,14 @@ dynamic, 264 fixed) and about 6.0 million meter rows. Two runs produce identical
 
 ## Tests
 
-`pytest` runs 26 data-free tests: loader parsing and chunk selection, a pipeline run against a faked
+**dbt** (`cd dbt && dbt build`): not-null, unique, accepted-values and relationships tests on the
+staging models, plus singular tests for unique hours, non-negative consumption and the time columns.
+Two of them guard the DST handling: the three time columns must agree with each other, and every local
+day must have 24 hours except the last Sundays of March (23) and October (25). I checked that the second
+one fails if Berlin time is replaced by a fixed UTC+1 or UTC+2 offset. The first one alone did not catch
+that, which is why both exist.
+
+**Python:** `pytest` runs 26 data-free tests: loader parsing and chunk selection, a pipeline run against a faked
 SMARD (including idempotency and the missing-hour warning), contract rules (month boundaries, no
 overlap, churn and re-signs), reproducibility, energy conservation when load is shifted, shifting into
 the cheapest hours, DST days, and an end-to-end write to DuckDB. There is no CI workflow yet; that is

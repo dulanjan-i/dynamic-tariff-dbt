@@ -1,0 +1,21 @@
+name: dynamic_tariff
+version: "0.2.0"
+config-version: 2
+require-dbt-version: [">=1.8.0", "<2.0.0"]
+
+profile: dynamic_tariff
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  dynamic_tariff:
+    staging:
+      +materialized: view
+      +schema: staging
