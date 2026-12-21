@@ -1,0 +1,3 @@
+# Non-secret dlt settings. Secrets would go in .dlt/secrets.toml, which is gitignored.
+[runtime]
+dlthub_telemetry = false
