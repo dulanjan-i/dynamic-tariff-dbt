@@ -193,3 +193,37 @@ def test_full_shift_ev_charges_in_the_cheapest_hours_of_the_night(spring):
     assert checked > 0  # the test must have exercised real charging events
 
 
+# ---- end to end ----------------------------------------------------------------------
+def test_generate_writes_labelled_tables_consistent_with_prices(tmp_path, spring):
+    cal, prices = spring
+    db = tmp_path / "w.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("create schema raw_smard")
+    con.execute("create table raw_smard.day_ahead_prices_hourly(bidding_zone varchar, hour_utc timestamptz, "
+                "price_eur_per_mwh double)")
+    con.executemany("insert into raw_smard.day_ahead_prices_hourly values ('DE-LU', ?, ?)",
+                    [[datetime.fromtimestamp(int(t), tz=timezone.utc), float(p)]
+                     for t, p in zip(cal.hours_utc.astype("int64"), prices)])
+    con.close()
+
+    summary = g.generate(db, n_households=60, seed=5)
+
+    con = duckdb.connect(str(db), read_only=True)
+    q = lambda s: con.execute(s).fetchall()
+    assert q("select count(*) from raw_synthetic.households")[0][0] == 60
+    assert q("select count(*) from raw_synthetic.smart_meter_hourly")[0][0] == summary["meter_rows"] > 0
+    assert q("select count(*) from raw_synthetic.smart_meter_hourly m left join raw_smard.day_ahead_prices_hourly p "
+             "using (hour_utc) where p.hour_utc is null")[0][0] == 0
+    assert q("select count(*) from (select 1 from raw_synthetic.smart_meter_hourly group by household_id, hour_utc "
+             "having count(*) > 1)")[0][0] == 0
+    assert q("select min(kwh) from raw_synthetic.smart_meter_hourly")[0][0] >= 0
+    assert {r[0] for r in q("select tariff_id from raw_synthetic.tariffs")} == {"DYN-1", "FIX-1"}
+    labels = q("select comment from duckdb_tables() where schema_name = 'raw_synthetic'")
+    assert len(labels) == 4 and all(l[0].startswith("SYNTHETIC DATA") for l in labels)
+
+    first = q("select household_id, hour_utc, kwh from raw_synthetic.smart_meter_hourly order by 1, 2")
+    con.close()
+
+    g.generate(db, n_households=60, seed=5)  # same seed, same db: identical rerun
+    con = duckdb.connect(str(db), read_only=True)
+    assert q("select household_id, hour_utc, kwh from raw_synthetic.smart_meter_hourly order by 1, 2") == first

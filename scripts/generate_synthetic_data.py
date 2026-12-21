@@ -334,3 +334,104 @@ def simulate_consumption(rng: np.random.Generator, hh: dict, cal: Calendar, pric
     return Consumption(base=base, ev=ev, heat_pump=hp)
 
 
+# --------------------------------------------------------------------------------------
+# DuckDB I/O
+# --------------------------------------------------------------------------------------
+def read_prices(con: duckdb.DuckDBPyConnection) -> tuple[np.ndarray, np.ndarray]:
+    """Hourly UTC timestamps (datetime64[s]) and day-ahead prices (EUR/MWh), time-ordered."""
+    try:
+        cols = con.execute(
+            f"select epoch(hour_utc)::bigint as ts, price_eur_per_mwh as price from {PRICE_TABLE} "
+            "where bidding_zone = 'DE-LU' order by hour_utc"
+        ).fetchnumpy()
+    except duckdb.CatalogException as exc:
+        raise SystemExit(f"{PRICE_TABLE} not found. Run `python -m pipelines.smard_prices` first.") from exc
+    return np.asarray(cols["ts"]).astype("datetime64[s]"), np.asarray(cols["price"], dtype=float)
+
+
+def _hh_id(idx):
+    return np.char.add("HH-", np.char.zfill(np.asarray(idx).astype(str), 4))
+
+
+def write_tables(con, hh, tariffs, contracts, cal: Calendar, total_kwh: np.ndarray, active: np.ndarray):
+    con.execute(f"create schema if not exists {SCHEMA}")
+    for t in ("households", "tariffs", "contracts", "smart_meter_hourly"):
+        con.execute(f"drop table if exists {SCHEMA}.{t}")
+
+    households = {
+        "household_id": _hh_id(hh["household_idx"]),
+        "postcode_region": np.char.zfill(hh["postcode_region"].astype(str), 2),
+        "household_size": hh["household_size"].astype("int32"),
+        "has_ev": hh["has_ev"], "has_heat_pump": hh["has_heat_pump"], "has_battery": hh["has_battery"],
+    }
+    con.register("_households", households)
+    con.execute(f"create table {SCHEMA}.households as select * from _households")
+
+    con.execute(f"""create table {SCHEMA}.tariffs (
+        tariff_id varchar, tariff_type varchar, tariff_name varchar,
+        surcharge_ct_per_kwh double, flat_price_ct_per_kwh double, monthly_base_fee_eur double)""")
+    con.executemany(f"insert into {SCHEMA}.tariffs values (?, ?, ?, ?, ?, ?)",
+                    [[t[k] for k in ("tariff_id", "tariff_type", "tariff_name", "surcharge_ct_per_kwh",
+                                     "flat_price_ct_per_kwh", "monthly_base_fee_eur")] for t in tariffs])
+
+    con.execute(f"""create table {SCHEMA}.contracts (
+        contract_id varchar, household_id varchar, tariff_id varchar,
+        start_date date, end_date date, monthly_base_fee_eur double)""")
+    con.executemany(f"insert into {SCHEMA}.contracts values (?, ?, ?, ?, ?, ?)", [
+        [f"CT-{c['contract_idx']:05d}", f"HH-{c['household_idx']:04d}", c["tariff_id"],
+         c["start_date"], c["end_date"], c["monthly_base_fee_eur"]] for c in contracts])
+
+    rows, cols = np.nonzero(active)  # household row, hour column; row-major = ordered by household, hour
+    meter = {
+        "household_idx": (rows + 1).astype("int32"),
+        "hour_utc": cal.hours_utc[cols],
+        "kwh": np.round(total_kwh[rows, cols], 3),
+    }
+    con.register("_meter", meter)
+    # The session time zone is pinned to UTC in generate(), so the naive numpy timestamps
+    # become exactly the SMARD instants when cast to timestamptz.
+    con.execute(f"""create table {SCHEMA}.smart_meter_hourly as
+        select 'HH-' || lpad(household_idx::varchar, 4, '0') as household_id,
+               hour_utc::timestamp::timestamptz as hour_utc, kwh
+        from _meter""")
+    for t in ("households", "tariffs", "contracts", "smart_meter_hourly"):
+        con.execute(f"comment on table {SCHEMA}.{t} is '{SYNTHETIC_LABEL}'")
+
+
+def generate(db_path: Path = DEFAULT_DB, n_households: int = 500, seed: int = 42, a: Assumptions = A) -> dict:
+    con = duckdb.connect(str(db_path))
+    con.execute("set TimeZone = 'UTC'")
+    hours, prices = read_prices(con)
+    cal = build_calendar(hours)
+    first_local = date.fromordinal(int(cal.local_date[0]))
+    n_months = int(cal.month_index[-1]) + 1
+    if cal.local_hour[-1] != 23:
+        raise ValueError("series must end at 23:00 Europe/Berlin (complete local days)")
+
+    rng = np.random.default_rng(seed)
+    hh = generate_households(rng, n_households, a)
+    contracts = generate_contracts(rng, n_households, n_months, first_local, a)
+    active, dynamic = contract_masks(contracts, n_households, cal)
+    cons = simulate_consumption(rng, hh, cal, prices, dynamic, a)
+    write_tables(con, hh, tariff_rows(a), contracts, cal, cons.total, active)
+    summary = {
+        "households": n_households, "contracts": len(contracts),
+        "dynamic_contracts": sum(c["tariff_id"] == "DYN-1" for c in contracts),
+        "meter_rows": int(active.sum()), "hours": cal.n_hours, "seed": seed,
+    }
+    con.close()
+    return summary
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Generate SYNTHETIC households, contracts and consumption.")
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"DuckDB file (default {DEFAULT_DB})")
+    parser.add_argument("--households", type=int, default=500)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args(argv)
+    summary = generate(args.db, args.households, args.seed)
+    print("Wrote SYNTHETIC data to", f"{args.db}:{SCHEMA}", summary)
+
+
+if __name__ == "__main__":
+    main()
