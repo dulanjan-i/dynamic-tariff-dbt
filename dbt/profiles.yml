@@ -1,0 +1,12 @@
+# Local DuckDB profile, no secrets. Run dbt from inside the dbt/ folder:
+#   cd dbt && dbt build
+dynamic_tariff:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ../data/warehouse.duckdb
+      schema: main
+      threads: 4
+      settings:
+        TimeZone: UTC   # session time zone; every local time is converted explicitly, never implicitly
