@@ -1,0 +1,16 @@
+# Environments
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Generated data. Never commit it: the SMARD price licence is under review
+# (see README, "Data and licensing"), and the synthetic data is reproducible from the seed.
+/data/
+
+# dbt (added now so later steps do not leak build output)
+target/
+dbt_packages/
+logs/
+
+# dlt secrets / local state
+.dlt/secrets.toml
