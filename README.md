@@ -11,8 +11,10 @@ The prices are **real**. The households, contracts and meter readings are **synt
 star schema with documented grains, tests and semantic-layer metrics, so that one metric can be traced
 from the raw source to the report.
 
-> **Status: steps 1 and 2 of the plan (ingestion, synthetic data, dbt staging layer).** There are no
-> dimensions, facts or metrics yet, and no savings or revenue figure has been computed.
+> **Status: steps 1 to 3 of the plan (ingestion, synthetic data, staging, dimensions and facts).** There is
+> no semantic layer or metric yet, and no CI workflow. The bill table computes savings per contract and
+> month, but no headline figure is reported here, because it would only restate the synthetic
+> assumptions (see "The synthetic data").
 
 ## What exists today
 
@@ -20,7 +22,7 @@ from the raw source to the report.
 |---|---|
 | 1. dlt pipeline for SMARD prices, synthetic data generator, tests | done (this repo) |
 | 2. dbt project, staging models with explicit UTC / Europe/Berlin handling | done |
-| 3. Dimensions and facts with documented grain, dbt tests | not started |
+| 3. Dimensions and facts with documented grain, dbt tests | done |
 | 4. Semantic models and metrics, docs, CI | not started |
 | Stretch (Dagster, Metabase, BigQuery) | not planned yet |
 
@@ -52,7 +54,7 @@ python -m pipelines.smard_prices            # real prices, 2024-01-01 .. 2025-12
 python -m scripts.generate_synthetic_data   # synthetic households, contracts, consumption
 pytest                                      # 26 tests, no network needed
 
-cd dbt && dbt build                         # 5 staging views, 40 dbt tests
+cd dbt && dbt build                         # 17 models, 129 tests
 ```
 
 Both commands write to `data/warehouse.duckdb`. The price pipeline is idempotent (dlt `merge` on
@@ -62,6 +64,50 @@ given `--seed` (default 42).
 The generator needs the prices first, because dynamic-tariff customers react to them. dbt reads both
 (`raw_smard`, `raw_synthetic`) and writes the staging views to the schema `staging` in the same file.
 Run dbt from inside `dbt/`: the profile ([`dbt/profiles.yml`](dbt/profiles.yml)) has no secrets.
+
+## The dbt model
+
+```
+raw_smard / raw_synthetic          (sources, loaded by dlt and the generator)
+        |
+   staging/        stg_*           one model per source: renamed, typed, UTC + Berlin time
+        |
+   intermediate/   int_*           joins and spines that are not a business entity
+        |
+   marts/          dim_*, fct_*    star schema for analysis
+```
+
+Staging cleans one source at a time. Intermediate holds logic that several marts share (the hour
+spine, readings matched to their contract, hourly exchange cost) without exposing it as a table
+analysts should query. Marts are the star schema. Staging and intermediate are views, marts are tables.
+
+| Model | Kind | Grain (one row per ...) |
+|---|---|---|
+| `dim_date` | dimension | Berlin calendar day (weekday, nationwide public holiday, hours in day, DST-change flag) |
+| `dim_hour` | dimension | UTC hour (local time, UTC offset, summer-time flag, repeated-hour flag) |
+| `dim_household` | dimension | household |
+| `dim_tariff` | dimension | tariff |
+| `dim_contract` | dimension | contract, with `valid_from` / `valid_to` and the household's contract sequence number |
+| `fct_hourly_price` | fact | bidding zone and UTC hour (price, rolling 7-day average) |
+| `fct_hourly_consumption` | fact | household and UTC hour, only while a contract is active |
+| `fct_monthly_bill` | fact | contract and Berlin calendar month in which it is active |
+
+The grain of every model is also the first sentence of its YAML description.
+
+**Bill columns.** For every contract: kWh, the kWh-weighted day-ahead price actually paid (exchange
+component only), the simple monthly average day-ahead price, the billed energy cost (dynamic: exchange
+cost plus surcharge, fixed: kWh times the flat price), the base fee and the total. For dynamic contracts
+only: `energy_cost_at_avg_price_eur` (the same kWh at the month's average price) and
+`savings_from_shifting_eur` (that minus the billed cost). Savings are signed: a household that consumes in
+expensive hours has negative savings. Both prices and the surcharge are before VAT.
+
+**Window functions used:** a rolling 7-day average price (`fct_hourly_price`), `ROW_NUMBER` for the
+contract sequence and latest contract (`dim_contract`), and `ROW_NUMBER` to flag the repeated autumn hour
+(`dim_hour`).
+
+**Study period** is set once in `dbt/dbt_project.yml` (`study_start_local`, `study_end_local`) and must
+match what the SMARD pipeline loaded. The hour spine is generated from these variables, not from the
+data, so a missing price hour is a test failure and not a silent gap.
 
 ## Time handling
 
@@ -129,9 +175,14 @@ dynamic, 264 fixed) and about 6.0 million meter rows. Two runs produce identical
 
 ## Tests
 
-**dbt** (`cd dbt && dbt build`): not-null, unique, accepted-values and relationships tests on the
-staging models, plus singular tests for unique hours, non-negative consumption and the time columns.
-Two of them guard the DST handling: the three time columns must agree with each other, and every local
+**dbt** (`cd dbt && dbt build`): 129 tests on 17 models. Generic tests (not-null, unique,
+accepted-values, relationships) on every model, and 16 singular tests: unique hours, non-negative
+consumption and price bounds, no overlapping contracts, no missing or duplicate price hours across DST,
+the rolling average recomputed by a self-join, holidays against dates checked by hand, and the bill
+reconciled to the hourly readings and to its own savings formula. I broke the code on purpose in five
+ways (a missing price hour, a 167-hour window, flipped savings, overlapping contracts, contracts
+matched on the UTC date) and each was caught. Not every test was checked this way. Two of them guard
+the DST handling: the three time columns must agree with each other, and every local
 day must have 24 hours except the last Sundays of March (23) and October (25). I checked that the second
 one fails if Berlin time is replaced by a fixed UTC+1 or UTC+2 offset. The first one alone did not catch
 that, which is why both exist.
