@@ -1,0 +1,173 @@
+version: 2
+
+models:
+  - name: stg_day_ahead_prices
+    description: >
+      REAL SMARD day-ahead prices for the DE-LU bidding zone, renamed and typed.
+      Grain: one row per bidding zone per UTC hour. `hour_utc` is the instant SMARD publishes.
+      `hour_local` is the Europe/Berlin wall-clock time, which repeats one hour on the autumn DST
+      change, so it is not unique on its own: use `hour_utc` as the key.
+    columns:
+      - name: bidding_zone
+        description: Bidding zone code. Always `DE-LU` in this project.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["DE-LU"]
+      - name: hour_utc
+        description: Start of the hour as a UTC instant (TIMESTAMPTZ). Together with `bidding_zone` the key of this model.
+        data_tests:
+          - not_null
+      - name: hour_local
+        description: Start of the hour as Europe/Berlin wall-clock time (naive TIMESTAMP). Ambiguous on the autumn DST change.
+        data_tests:
+          - not_null
+      - name: utc_offset_hours
+        description: Hours that Europe/Berlin is ahead of UTC at this instant. 1 in winter (CET), 2 in summer (CEST).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2]
+                quote: false
+      - name: price_eur_per_mwh
+        description: Day-ahead price in EUR per MWh. Can be negative.
+        data_tests:
+          - not_null
+
+  - name: stg_smart_meter_readings
+    description: >
+      SYNTHETIC hourly smart-meter consumption, renamed and typed.
+      Grain: one row per household per UTC hour, only while a contract is active.
+      Time columns follow the same rules as `stg_day_ahead_prices`.
+    columns:
+      - name: household_id
+        description: Household identifier. Together with `hour_utc` the key of this model.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_households')
+                field: household_id
+      - name: hour_utc
+        description: Start of the hour as a UTC instant (TIMESTAMPTZ).
+        data_tests:
+          - not_null
+      - name: hour_local
+        description: Start of the hour as Europe/Berlin wall-clock time (naive TIMESTAMP). Ambiguous on the autumn DST change.
+        data_tests:
+          - not_null
+      - name: utc_offset_hours
+        description: Hours that Europe/Berlin is ahead of UTC at this instant. 1 in winter (CET), 2 in summer (CEST).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2]
+                quote: false
+      - name: consumption_kwh
+        description: Energy consumed in this hour in kWh. Never negative.
+        data_tests:
+          - not_null
+
+  - name: stg_households
+    description: >
+      SYNTHETIC households, renamed and typed.
+      Grain: one row per household.
+    columns:
+      - name: household_id
+        description: Household identifier, e.g. `HH-0001`.
+        data_tests:
+          - unique
+          - not_null
+      - name: postcode_region
+        description: Random two-digit region code. Not real geography.
+        data_tests:
+          - not_null
+      - name: household_size
+        description: Number of people in the household (1 to 5).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+      - name: has_ev
+        description: Household has an electric vehicle with a home wallbox (flexible load).
+        data_tests:
+          - not_null
+      - name: has_heat_pump
+        description: Household has a heat pump (flexible load).
+        data_tests:
+          - not_null
+      - name: has_battery
+        description: Household has a battery. Stored only; it does not influence the generated consumption.
+        data_tests:
+          - not_null
+
+  - name: stg_tariffs
+    description: >
+      SYNTHETIC tariffs, renamed and typed.
+      Grain: one row per tariff (one dynamic, one fixed).
+    columns:
+      - name: tariff_id
+        description: Tariff identifier (`DYN-1`, `FIX-1`).
+        data_tests:
+          - unique
+          - not_null
+      - name: tariff_type
+        description: "`dynamic` (day-ahead price plus surcharge) or `fixed` (flat price)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["dynamic", "fixed"]
+      - name: tariff_name
+        description: Human-readable tariff name.
+      - name: surcharge_ct_per_kwh
+        description: Dynamic tariffs only. Amount in ct/kWh added to the day-ahead price. Null for fixed tariffs.
+      - name: flat_price_ct_per_kwh
+        description: Fixed tariffs only. Flat energy price in ct/kWh. Null for dynamic tariffs.
+      - name: monthly_base_fee_eur
+        description: Monthly base fee in EUR.
+        data_tests:
+          - not_null
+
+  - name: stg_contracts
+    description: >
+      SYNTHETIC contracts, renamed and typed.
+      Grain: one row per contract. A household can have several contracts over time, never overlapping.
+      Contracts start on the 1st of a month and end on the last day of a month.
+    columns:
+      - name: contract_id
+        description: Contract identifier, e.g. `CT-00001`.
+        data_tests:
+          - unique
+          - not_null
+      - name: household_id
+        description: Household that holds the contract.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_households')
+                field: household_id
+      - name: tariff_id
+        description: Tariff the contract is on.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_tariffs')
+                field: tariff_id
+      - name: contract_start_date
+        description: First day of the contract (a Europe/Berlin calendar date).
+        data_tests:
+          - not_null
+      - name: contract_end_date
+        description: Last day of the contract (a Europe/Berlin calendar date). Null while the contract is still running.
+      - name: monthly_base_fee_eur
+        description: Monthly base fee in EUR, fixed at signing.
+        data_tests:
+          - not_null
