@@ -176,3 +176,79 @@ def month_bounds(first_local_date: date, month_idx: int) -> tuple[date, date]:
     return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
 
 
+# --------------------------------------------------------------------------------------
+# Households, tariffs, contracts
+# --------------------------------------------------------------------------------------
+def generate_households(rng: np.random.Generator, n: int, a: Assumptions = A) -> dict[str, np.ndarray]:
+    return {
+        "household_idx": np.arange(1, n + 1),
+        # Two-digit region code drawn uniformly 01..99. Not tied to real geography.
+        "postcode_region": rng.integers(1, 100, n),
+        "household_size": rng.choice(a.household_size_values, n, p=a.household_size_probs),
+        "has_ev": rng.random(n) < a.p_ev,
+        "has_heat_pump": rng.random(n) < a.p_heat_pump,
+        "has_battery": rng.random(n) < a.p_battery,
+        "base_factor": rng.lognormal(-a.base_household_sigma**2 / 2, a.base_household_sigma, n),
+    }
+
+
+def tariff_rows(a: Assumptions = A) -> list[dict]:
+    return [
+        {"tariff_id": "DYN-1", "tariff_type": "dynamic", "tariff_name": "Dynamic (day-ahead + surcharge)",
+         "surcharge_ct_per_kwh": a.dynamic_surcharge_ct_per_kwh, "flat_price_ct_per_kwh": None,
+         "monthly_base_fee_eur": a.dynamic_base_fee_eur_per_month},
+        {"tariff_id": "FIX-1", "tariff_type": "fixed", "tariff_name": "Fixed (flat price)",
+         "surcharge_ct_per_kwh": None, "flat_price_ct_per_kwh": a.fixed_price_ct_per_kwh,
+         "monthly_base_fee_eur": a.fixed_base_fee_eur_per_month},
+    ]
+
+
+def generate_contracts(rng: np.random.Generator, n_households: int, n_months: int,
+                       first_local_date: date, a: Assumptions = A) -> list[dict]:
+    """Contracts with churn and re-signs. Months are indexed from the period start.
+
+    A contract runs from the 1st of its first month to the last day of its last month; an
+    open contract (still active at the end of the study period) has ``end_date`` None.
+    """
+    fees = {"DYN-1": a.dynamic_base_fee_eur_per_month, "FIX-1": a.fixed_base_fee_eur_per_month}
+    contracts: list[dict] = []
+    for hh in range(1, n_households + 1):
+        if rng.random() < a.p_existing_at_start:
+            start = 0
+        else:
+            start = int(rng.integers(1, a.last_new_start_month_offset + 1))
+        while start < n_months:
+            tariff_id = "DYN-1" if rng.random() < a.p_dynamic else "FIX-1"
+            duration = int(rng.geometric(a.monthly_churn_prob))  # months, >= 1
+            last = start + duration - 1
+            open_ended = last >= n_months - 1
+            contracts.append({
+                "household_idx": hh, "tariff_id": tariff_id, "monthly_base_fee_eur": fees[tariff_id],
+                "start_date": month_bounds(first_local_date, start)[0],
+                "end_date": None if open_ended else month_bounds(first_local_date, last)[1],
+            })
+            if open_ended or rng.random() >= a.p_resign_after_churn:
+                break
+            lo, hi = a.resign_gap_months
+            start = last + 1 + int(rng.integers(lo, hi + 1))
+    for i, c in enumerate(contracts, start=1):
+        c["contract_idx"] = i
+    return contracts
+
+
+def contract_masks(contracts: list[dict], n_households: int, cal: Calendar) -> tuple[np.ndarray, np.ndarray]:
+    """Boolean (household x hour) matrices: contract active, and on a dynamic tariff."""
+    active = np.zeros((n_households, cal.n_hours), dtype=bool)
+    dynamic = np.zeros_like(active)
+    for c in contracts:
+        in_term = cal.local_date >= c["start_date"].toordinal()
+        if c["end_date"] is not None:
+            in_term &= cal.local_date <= c["end_date"].toordinal()
+        row = c["household_idx"] - 1
+        if active[row, in_term].any():
+            raise ValueError(f"overlapping contracts for household {c['household_idx']}")
+        active[row, in_term] = True
+        dynamic[row, in_term] = c["tariff_id"] == "DYN-1"
+    return active, dynamic
+
+
