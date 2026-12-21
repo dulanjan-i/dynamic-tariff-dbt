@@ -252,3 +252,85 @@ def contract_masks(contracts: list[dict], n_households: int, cal: Calendar) -> t
     return active, dynamic
 
 
+# --------------------------------------------------------------------------------------
+# Consumption
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Consumption:
+    base: np.ndarray  # kWh, (household x hour)
+    ev: np.ndarray
+    heat_pump: np.ndarray
+
+    @property
+    def total(self) -> np.ndarray:
+        return self.base + self.ev + self.heat_pump
+
+
+def _base_load(rng, hh, cal: Calendar, a: Assumptions) -> np.ndarray:
+    annual = np.array([a.base_annual_kwh[int(s)] for s in hh["household_size"]]) * hh["base_factor"]
+    shape = np.where(cal.weekend, a.base_shape_weekend[cal.local_hour], a.base_shape_weekday[cal.local_hour])
+    season = 1 + a.base_seasonal_amplitude * np.cos(2 * np.pi * (cal.day_of_year - 15) / 365.25)
+    shape = shape * season
+    shape = shape / shape.mean()
+    noise = rng.lognormal(-a.base_hourly_noise_sigma**2 / 2, a.base_hourly_noise_sigma,
+                          (len(annual), cal.n_hours))
+    return annual[:, None] / 8766.0 * shape[None, :] * noise
+
+
+def _ev_load(rng, hh, cal: Calendar, price: np.ndarray, dynamic: np.ndarray, a: Assumptions) -> np.ndarray:
+    n_hh, ev = len(hh["has_ev"]), np.zeros((len(hh["has_ev"]), cal.n_hours))
+    # Charging night k runs from the evening of local date D to the morning of D+1.
+    night = np.where(cal.local_hour >= a.ev_window_start_hour, cal.local_date,
+                     np.where(cal.local_hour < a.ev_window_end_hour, cal.local_date - 1, -1))
+    nights = np.unique(night[night >= 0])
+    # Draw every random number up front so the stream does not depend on prices or contracts.
+    charges = rng.random((n_hh, len(nights))) < a.ev_charge_prob_per_night
+    kwh = rng.lognormal(np.log(a.ev_kwh_per_charge) - a.ev_charge_sigma**2 / 2, a.ev_charge_sigma,
+                        (n_hh, len(nights)))
+    energy = np.where(hh["has_ev"][:, None] & charges, kwh, 0.0)
+    cap = a.ev_wallbox_kw
+    for k, d in enumerate(nights):
+        idx = np.flatnonzero(night == d)  # time-ordered hour indices of this night
+        if cal.local_hour[idx[0]] != a.ev_window_start_hour or cal.local_hour[idx[-1]] != a.ev_window_end_hour - 1:
+            continue  # truncated at the edge of the study period
+        e = energy[:, k][:, None]
+        steps = np.arange(len(idx))[None, :] * cap
+        default = np.clip(e - steps, 0, cap)  # charge at full power from plug-in
+        shifted = np.empty_like(default)
+        cheapest_first = np.argsort(price[idx], kind="stable")
+        shifted[:, cheapest_first] = np.clip(e - steps, 0, cap)  # fill the cheapest hours first
+        w = (a.shift_share * dynamic[:, idx[0]])[:, None]  # tariff in force when the car is plugged in
+        ev[:, idx] = (1 - w) * default + w * shifted
+    return ev
+
+
+def _heat_pump_load(rng, hh, cal: Calendar, price: np.ndarray, dynamic: np.ndarray, a: Assumptions) -> np.ndarray:
+    n_hh, hp = len(hh["has_heat_pump"]), np.zeros((len(hh["has_heat_pump"]), cal.n_hours))
+    days = np.unique(cal.local_date)
+    first_idx = np.array([np.flatnonzero(cal.local_date == d)[0] for d in days])
+    doy = cal.day_of_year[first_idx]
+    weight = a.hp_summer_floor + (1 - a.hp_summer_floor) * np.maximum(0, np.cos(2 * np.pi * (doy - 15) / 365.25))
+    weight = weight / weight.mean()
+    noise = rng.lognormal(-a.hp_daily_sigma**2 / 2, a.hp_daily_sigma, (n_hh, len(days)))
+    daily = np.where(hh["has_heat_pump"][:, None], a.hp_annual_kwh / 365.25 * weight[None, :] * noise, 0.0)
+    for k, d in enumerate(days):
+        idx = np.flatnonzero(cal.local_date == d)  # 23, 24 or 25 hours
+        prof = a.hp_default_profile[cal.local_hour[idx]]
+        default = daily[:, k][:, None] * (prof / prof.sum())[None, :]
+        cheap = np.argsort(price[idx], kind="stable")[: len(idx) // 2]  # the cheaper half of the day
+        shifted = np.zeros_like(default)
+        shifted[:, cheap] = daily[:, k][:, None] / len(cheap)
+        w = (a.shift_share * dynamic[:, idx[0]])[:, None]
+        hp[:, idx] = (1 - w) * default + w * shifted
+    return hp
+
+
+def simulate_consumption(rng: np.random.Generator, hh: dict, cal: Calendar, price_eur_mwh: np.ndarray,
+                         dynamic: np.ndarray, a: Assumptions = A) -> Consumption:
+    # Fixed call order keeps the random stream (and hence the data) independent of prices.
+    base = _base_load(rng, hh, cal, a)
+    ev = _ev_load(rng, hh, cal, price_eur_mwh, dynamic, a)
+    hp = _heat_pump_load(rng, hh, cal, price_eur_mwh, dynamic, a)
+    return Consumption(base=base, ev=ev, heat_pump=hp)
+
+

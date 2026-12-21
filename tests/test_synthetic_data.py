@@ -96,3 +96,100 @@ def test_contract_masks_cover_the_right_hours(spring):
     assert (active == dynamic).all() and not active[1].any()
 
 
+# ---- consumption ---------------------------------------------------------------------
+def test_same_seed_same_data_different_seed_different_data(spring):
+    cal, prices = spring
+    dyn = np.zeros((N_HH, cal.n_hours), dtype=bool)
+
+    def total(seed):
+        hh, a = households(seed)
+        return g.simulate_consumption(np.random.default_rng(seed), hh, cal, prices, dyn, a).total
+
+    assert np.array_equal(total(1), total(1))
+    assert not np.array_equal(total(1), total(2))
+
+
+def test_consumption_is_finite_and_non_negative(spring, autumn):
+    for cal, prices in (spring, autumn):
+        hh, a = households()
+        dyn = np.ones((N_HH, cal.n_hours), dtype=bool)
+        cons = g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, dyn, a)
+        for part in (cons.base, cons.ev, cons.heat_pump, cons.total):
+            assert np.isfinite(part).all() and (part >= 0).all()
+
+
+def test_fixed_tariff_consumption_ignores_prices(spring):
+    cal, prices = spring
+    hh, a = households(p_ev=0.5, p_heat_pump=0.5)
+    fixed = np.zeros((N_HH, cal.n_hours), dtype=bool)
+    run = lambda p: g.simulate_consumption(np.random.default_rng(0), hh, cal, p, fixed, a).total
+    assert np.array_equal(run(prices), run(prices[::-1].copy()))
+
+
+def test_shifting_conserves_energy_but_lowers_the_price_paid(spring):
+    cal, prices = spring
+    hh, a = households(p_ev=0.6, p_heat_pump=0.6)
+    run = lambda dyn: g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, dyn, a)
+    fixed, dynamic = run(np.zeros((N_HH, cal.n_hours), bool)), run(np.ones((N_HH, cal.n_hours), bool))
+    assert np.array_equal(fixed.base, dynamic.base)
+    for part in ("ev", "heat_pump"):
+        f, d = getattr(fixed, part), getattr(dynamic, part)
+        assert np.allclose(f.sum(axis=1), d.sum(axis=1)), f"{part}: shifting must not create or destroy energy"
+        assert (d @ prices).sum() < (f @ prices).sum(), f"{part}: shifting should lower the cost"
+
+
+def test_heat_pump_energy_conserved_per_day_on_dst_days(spring, autumn):
+    for cal, prices in (spring, autumn):
+        hh, a = households(p_heat_pump=1.0)
+        f = g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, np.zeros((N_HH, cal.n_hours), bool), a)
+        d = g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, np.ones((N_HH, cal.n_hours), bool), a)
+        for day in np.unique(cal.local_date):
+            m = cal.local_date == day
+            assert np.allclose(f.heat_pump[:, m].sum(axis=1), d.heat_pump[:, m].sum(axis=1))
+
+
+def test_full_shift_puts_heat_pump_load_in_the_cheaper_half_of_each_day(autumn):
+    cal, prices = autumn
+    hh, a = households(p_heat_pump=1.0, shift_share=1.0)
+    cons = g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, np.ones((N_HH, cal.n_hours), bool), a)
+    for day in np.unique(cal.local_date):
+        idx = np.flatnonzero(cal.local_date == day)
+        cheap = idx[np.argsort(prices[idx], kind="stable")[: len(idx) // 2]]
+        pricey = np.setdiff1d(idx, cheap)
+        assert np.allclose(cons.heat_pump[:, pricey], 0)
+
+
+def test_ev_without_shifting_starts_charging_at_plug_in_time(spring):
+    cal, prices = spring
+    hh, a = households(p_ev=1.0, shift_share=1.0)
+    cons = g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, np.zeros((N_HH, cal.n_hours), bool), a)
+    ev = cons.ev
+    assert ev.max() <= a.ev_wallbox_kw + 1e-9
+    in_window = (cal.local_hour >= a.ev_window_start_hour) | (cal.local_hour < a.ev_window_end_hour)
+    assert np.allclose(ev[:, ~in_window], 0)  # never charges outside the 18:00-07:00 window
+    # Default charging is front-loaded: the 18:00 hour is the busiest hour of a charging night.
+    assert ev[:, cal.local_hour == a.ev_window_start_hour].sum() >= ev[:, cal.local_hour == 22].sum()
+
+
+def test_full_shift_ev_charges_in_the_cheapest_hours_of_the_night(spring):
+    cal, _ = spring
+    # Make the cheapest hours of every night obvious: 02:00 and 03:00 local are by far the cheapest.
+    prices = np.where(np.isin(cal.local_hour, (2, 3)), -50.0, 100.0) + np.arange(cal.n_hours) * 1e-6
+    hh, a = households(p_ev=1.0, shift_share=1.0)
+    cons = g.simulate_consumption(np.random.default_rng(0), hh, cal, prices, np.ones((N_HH, cal.n_hours), bool), a)
+    night = np.where(cal.local_hour >= a.ev_window_start_hour, cal.local_date,
+                     np.where(cal.local_hour < a.ev_window_end_hour, cal.local_date - 1, -1))
+    cheap = np.isin(cal.local_hour, (2, 3))
+    checked = 0
+    for d in np.unique(night[night >= 0]):
+        m = night == d
+        total, in_cheap = cons.ev[:, m].sum(axis=1), cons.ev[:, m & cheap].sum(axis=1)
+        # The cheap hours take as much as the wallbox allows; only the rest spills over. On the
+        # spring DST night local 02:00 does not exist, so only one cheap hour is available.
+        n_cheap = int((m & cheap).sum())
+        assert n_cheap in (0, 1, 2)  # 0: the night is cut off at the end of the window (no charging simulated)
+        assert np.allclose(in_cheap, np.minimum(total, n_cheap * a.ev_wallbox_kw))
+        checked += int((total > 0).sum())
+    assert checked > 0  # the test must have exercised real charging events
+
+
