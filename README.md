@@ -334,6 +334,12 @@ I deliberately broke the code to check the tests: a missing price hour, a 167-ho
 overlapping contracts, contracts matched on the UTC date, a fixed UTC offset, two wrong metric definitions,
 an undocumented column and a missing description. Each was caught. Not every test was checked this way.
 
+## Licence
+
+Code and documentation: [PolyForm Noncommercial License 1.0.0](LICENSE), the same as my other projects.
+Personal, research, educational and other noncommercial use is allowed; commercial use is not. This covers
+this repository's own files only. The SMARD prices keep their own terms (see "Data and licensing").
+
 ## Limitations
 
 * The customers are synthetic. Savings and revenue say nothing about real customers; they show that the
@@ -349,7 +355,7 @@ an undocumented column and a missing description. Each was caught. Not every tes
   arguments changed together.
 * The licence of SMARD's wholesale prices is under review (see above). The repository ships no price data.
 * Not built: `churn_rate`, Dagster, Metabase, a BigQuery run. DuckDB on one machine only.
-* This repository has no licence file yet.
+* Noncommercial licence: see below. Commercial use needs the author's permission.
 
 ## How this was built
 
