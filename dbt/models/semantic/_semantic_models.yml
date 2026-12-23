@@ -1,0 +1,110 @@
+version: 2
+
+semantic_models:
+  - name: monthly_bill
+    description: >
+      Bills. Grain: one row per contract per Berlin calendar month in which the contract is active.
+      SYNTHETIC customers, real prices. Dynamic-only measures are null for fixed contracts.
+    model: ref('fct_monthly_bill')
+    defaults:
+      agg_time_dimension: bill_month
+    entities:
+      - name: contract_month
+        type: primary
+        expr: "contract_id || '|' || cast(month_start_date as varchar)"
+      - name: contract
+        type: foreign
+        expr: contract_id
+      - name: household
+        type: foreign
+        expr: household_id
+    dimensions:
+      - name: bill_month
+        type: time
+        type_params:
+          time_granularity: month
+        expr: month_start_date
+    measures:
+      - name: contracts_billed
+        description: Distinct contracts that have a bill row, i.e. contracts active in the month.
+        agg: count_distinct
+        expr: contract_id
+      - name: energy_kwh
+        description: Energy consumed in kWh.
+        agg: sum
+        expr: consumption_kwh
+      - name: billed_energy_cost_eur
+        description: Energy billed to customers in EUR (dynamic = exchange cost plus surcharge, fixed = kWh x flat price).
+        agg: sum
+        expr: billed_energy_cost_eur
+      - name: total_bill_eur
+        description: Billed energy plus base fees in EUR, no VAT.
+        agg: sum
+        expr: total_bill_eur
+      - name: savings_from_shifting_eur
+        description: Dynamic contracts only. Cost at the month's average price minus billed cost, in EUR. Signed.
+        agg: sum
+        expr: savings_from_shifting_eur
+
+  - name: contract
+    description: "Contracts. Grain: one row per contract. Used to slice bill metrics by tariff type."
+    model: ref('dim_contract')
+    entities:
+      - name: contract
+        type: primary
+        expr: contract_id
+    dimensions:
+      - name: tariff_type
+        description: "`dynamic` or `fixed`."
+        type: categorical
+      - name: is_open_ended
+        description: True while the contract is still running at the end of the study period.
+        type: categorical
+      - name: contract_sequence_number
+        description: 1 for the household's first contract, 2 after a re-sign.
+        type: categorical
+
+  - name: household
+    description: "Households. Grain: one row per household. Used to slice bill metrics by household attributes."
+    model: ref('dim_household')
+    entities:
+      - name: household
+        type: primary
+        expr: household_id
+    dimensions:
+      - name: household_size
+        type: categorical
+      - name: has_ev
+        type: categorical
+      - name: has_heat_pump
+        type: categorical
+      - name: has_battery
+        type: categorical
+      - name: has_flexible_load
+        description: True when the household has an EV or a heat pump.
+        type: categorical
+
+  - name: day_ahead_price
+    description: >
+      REAL day-ahead prices. Grain: one row per bidding zone per UTC hour. The time dimension is the
+      Berlin calendar date, so monthly prices line up with monthly bills.
+    model: ref('fct_hourly_price')
+    defaults:
+      agg_time_dimension: price_date
+    entities:
+      - name: price_hour
+        type: primary
+        expr: "bidding_zone || '|' || cast(hour_utc as varchar)"
+    dimensions:
+      - name: price_date
+        type: time
+        type_params:
+          time_granularity: day
+        expr: local_date
+      - name: bidding_zone
+        type: categorical
+    measures:
+      - name: price_eur_per_kwh
+        description: Hourly day-ahead price in EUR per kWh (EUR/MWh divided by 1000). Averaged, so each hour counts once.
+        agg: average
+        expr: price_eur_per_mwh / 1000.0
