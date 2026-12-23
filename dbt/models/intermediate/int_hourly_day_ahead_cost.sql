@@ -6,11 +6,12 @@ select
     r.hour_utc,
     r.contract_id,
     r.tariff_id,
-    cast(date_trunc('month', r.local_date) as date)  as month_start_date,
+    cast(date_trunc('month', r.local_date) as date) as month_start_date,
     r.consumption_kwh,
-    p.price_eur_per_mwh                              as day_ahead_price_eur_per_mwh,
+    p.price_eur_per_mwh as day_ahead_price_eur_per_mwh,
     r.consumption_kwh * p.price_eur_per_mwh / 1000.0 as day_ahead_cost_eur
 from {{ ref('int_meter_readings_with_contract') }} as r
 left join {{ ref('stg_day_ahead_prices') }} as p
-    on  p.hour_utc = r.hour_utc
-    and p.bidding_zone = '{{ var("bidding_zone") }}'
+    on
+        r.hour_utc = p.hour_utc
+        and p.bidding_zone = '{{ var("bidding_zone") }}'

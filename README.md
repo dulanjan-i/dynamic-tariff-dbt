@@ -11,10 +11,9 @@ The prices are **real**. The households, contracts and meter readings are **synt
 star schema with documented grains, tests and semantic-layer metrics, so that one metric can be traced
 from the raw source to the report.
 
-> **Status: steps 1 to 3 of the plan (ingestion, synthetic data, staging, dimensions and facts).** There is
-> no semantic layer or metric yet, and no CI workflow. The bill table computes savings per contract and
-> month, but no headline figure is reported here, because it would only restate the synthetic
-> assumptions (see "The synthetic data").
+> **Status: steps 1 to 4 of the plan (ingestion, synthetic data, staging, dimensions and facts, semantic
+> layer, CI).** Still to do: the final README (metric trace from source to report) and the v0.1.0 tag.
+> No headline figure is reported here: savings follow from the synthetic assumptions, see "The synthetic data".
 
 ## What exists today
 
@@ -23,7 +22,7 @@ from the raw source to the report.
 | 1. dlt pipeline for SMARD prices, synthetic data generator, tests | done (this repo) |
 | 2. dbt project, staging models with explicit UTC / Europe/Berlin handling | done |
 | 3. Dimensions and facts with documented grain, dbt tests | done |
-| 4. Semantic models and metrics, docs, CI | not started |
+| 4. Semantic models and metrics, docs, CI, sqlfluff | done |
 | Stretch (Dagster, Metabase, BigQuery) | not planned yet |
 
 ## Data and licensing
@@ -52,9 +51,14 @@ pip install -r requirements-dev.txt
 
 python -m pipelines.smard_prices            # real prices, 2024-01-01 .. 2025-12-31 (Europe/Berlin)
 python -m scripts.generate_synthetic_data   # synthetic households, contracts, consumption
-pytest                                      # 26 tests, no network needed
+pytest                                      # 31 tests; 29 run on a bare checkout, 2 need the steps below
 
-cd dbt && dbt build                         # 17 models, 129 tests
+cd dbt
+dbt build                                   # 17 models, 131 tests
+dbt docs generate --static                  # docs with lineage graph: dbt/target/static_index.html
+mf query --metrics active_contracts,revenue --group-by metric_time__month --limit 3
+cd .. && pytest                             # now all 31, incl. every metric checked against raw SQL
+sqlfluff lint dbt/models dbt/macros dbt/tests
 ```
 
 Both commands write to `data/warehouse.duckdb`. The price pipeline is idempotent (dlt `merge` on
@@ -108,6 +112,46 @@ contract sequence and latest contract (`dim_contract`), and `ROW_NUMBER` to flag
 **Study period** is set once in `dbt/dbt_project.yml` (`study_start_local`, `study_end_local`) and must
 match what the SMARD pipeline loaded. The hour spine is generated from these variables, not from the
 data, so a missing price hour is a test failure and not a silent gap.
+
+## The semantic layer
+
+Four semantic models ([`dbt/models/semantic/`](dbt/models/semantic/_semantic_models.yml)) sit on the
+marts: `monthly_bill` (the measures), `contract` and `household` (to slice by tariff type or household
+attributes) and `day_ahead_price`. `dim_date` is the time spine. The time dimension is the **Berlin
+calendar** (`month_start_date` on bills, `local_date` on prices). Bucketing the UTC timestamps would put
+the hours around midnight into the wrong month and the two sides would disagree.
+
+| Metric | Definition |
+|---|---|
+| `active_contracts` | distinct contracts with a bill row in the month, i.e. active in that month |
+| `revenue` | billed energy plus base fees, EUR, no VAT |
+| `avg_price_paid_per_kwh` | billed energy cost divided by kWh, EUR/kWh. For dynamic contracts this includes the surcharge, and across both tariffs it mixes tariff types, so group by `contract__tariff_type` |
+| `avg_day_ahead_price` | simple average of the hourly DE-LU day-ahead prices, EUR/kWh |
+| `savings_from_shifting` | dynamic contracts only: cost at the month's average price minus billed cost, EUR. Signed |
+| `avg_savings_per_dynamic_contract` | `savings_from_shifting` divided by the dynamic contracts active in the month |
+| `energy_consumed`, `billed_energy_cost` | building blocks of the ratio metrics |
+
+`churn_rate` (a stretch goal in the plan) is not built.
+
+**Checked against raw SQL.** [`tests/test_metrics_reconcile.py`](tests/test_metrics_reconcile.py) recomputes
+every metric for every month directly from the raw tables, without any dbt model, and compares it with
+what `mf query` returns. I confirmed that it fails when a metric is wrongly defined (revenue without base
+fees, a denominator without the dynamic filter).
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on pushes to `main`:
+
+1. **sqlfluff and data-free pytest** (no warehouse; the docs tests only parse the project).
+2. **dbt build and metric reconciliation:** downloads the SMARD prices, generates the synthetic data, runs
+   `dbt build`, `dbt docs generate --static`, then the full pytest suite, and uploads the docs site
+   (`dbt-docs` artifact, no data inside).
+
+The prices are downloaded at run time and never stored, because of the licence caveat above. Linting uses
+sqlfluff's DuckDB dialect and its jinja templater with this project's macros ([`.sqlfluff`](.sqlfluff));
+`ST06` (column reordering) is switched off because the column order of the marts is deliberate. Before
+opening the pull request I replayed both jobs step by step in a fresh clone and virtualenv. The first run
+on GitHub's runners is the one on that pull request.
 
 ## Time handling
 
@@ -175,7 +219,7 @@ dynamic, 264 fixed) and about 6.0 million meter rows. Two runs produce identical
 
 ## Tests
 
-**dbt** (`cd dbt && dbt build`): 129 tests on 17 models. Generic tests (not-null, unique,
+**dbt** (`cd dbt && dbt build`): 131 tests on 17 models. Generic tests (not-null, unique,
 accepted-values, relationships) on every model, and 16 singular tests: unique hours, non-negative
 consumption and price bounds, no overlapping contracts, no missing or duplicate price hours across DST,
 the rolling average recomputed by a self-join, holidays against dates checked by hand, and the bill
@@ -187,11 +231,13 @@ day must have 24 hours except the last Sundays of March (23) and October (25). I
 one fails if Berlin time is replaced by a fixed UTC+1 or UTC+2 offset. The first one alone did not catch
 that, which is why both exist.
 
-**Python:** `pytest` runs 26 data-free tests: loader parsing and chunk selection, a pipeline run against a faked
+**Python:** `pytest` runs 31 tests, 29 of them data-free (the other 2 skip until a warehouse and a docs
+catalog exist). Two are the metric reconciliation above and a documentation check: every model states its
+grain, every model, column, semantic model and metric has a description, and every real column is
+documented. The rest: loader parsing and chunk selection, a pipeline run against a faked
 SMARD (including idempotency and the missing-hour warning), contract rules (month boundaries, no
 overlap, churn and re-signs), reproducibility, energy conservation when load is shifted, shifting into
-the cheapest hours, DST days, and an end-to-end write to DuckDB. There is no CI workflow yet; that is
-part of a later step.
+the cheapest hours, DST days, and an end-to-end write to DuckDB.
 
 ## How this was built
 

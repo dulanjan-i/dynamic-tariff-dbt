@@ -4,17 +4,23 @@ with recomputed as (
     select
         f.hour_utc,
         f.rolling_7d_avg_price_eur_per_mwh as actual,
-        count(*)                           as hours_in_window,
-        avg(g.price_eur_per_mwh)           as expected
+        count(*) as hours_in_window,
+        avg(g.price_eur_per_mwh) as expected
     from {{ ref('fct_hourly_price') }} as f
     inner join {{ ref('fct_hourly_price') }} as g
-        on  g.bidding_zone = f.bidding_zone
-        and g.hour_utc <= f.hour_utc
-        and g.hour_utc > f.hour_utc - interval 168 hour
+        on
+            f.bidding_zone = g.bidding_zone
+            and f.hour_utc >= g.hour_utc
+            and g.hour_utc > f.hour_utc - interval 168 hour
     group by f.hour_utc, f.rolling_7d_avg_price_eur_per_mwh
 )
 
-select hour_utc, actual, expected, hours_in_window
+select
+    hour_utc,
+    actual,
+    expected,
+    hours_in_window
 from recomputed
-where (hours_in_window < 168 and actual is not null)
-   or (hours_in_window = 168 and (actual is null or abs(actual - expected) > 1e-6))
+where
+    (hours_in_window < 168 and actual is not null)
+    or (hours_in_window = 168 and (actual is null or abs(actual - expected) > 1e-6))

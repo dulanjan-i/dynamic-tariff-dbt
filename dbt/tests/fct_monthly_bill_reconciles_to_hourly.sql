@@ -9,8 +9,12 @@ with hourly as (
     group by 1, 2
 )
 
-select b.contract_id, b.month_start_date, b.consumption_kwh as monthly_kwh, h.kwh as hourly_kwh
+select
+    b.contract_id,
+    b.month_start_date,
+    b.consumption_kwh as monthly_kwh,
+    h.kwh as hourly_kwh
 from {{ ref('fct_monthly_bill') }} as b
 full outer join hourly as h
-    on h.contract_id = b.contract_id and h.month_start_date = b.month_start_date
+    on b.contract_id = h.contract_id and b.month_start_date = h.month_start_date
 where abs(coalesce(b.consumption_kwh, 0) - coalesce(h.kwh, 0)) > 1e-6

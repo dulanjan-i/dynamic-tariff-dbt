@@ -5,10 +5,13 @@ models:
   - name: dim_date
     description: >
       Calendar dimension. Grain: one row per Europe/Berlin calendar day of the study period.
-      Public holidays are nationwide only (no regional holidays).
+      Public holidays are nationwide only (no regional holidays). Also the time spine of the semantic layer.
+    time_spine:
+      standard_granularity_column: date_day
     columns:
       - name: date_day
         description: The Berlin calendar date. Primary key.
+        granularity: day
         data_tests: [unique, not_null]
       - name: year_number
         description: Calendar year.
@@ -182,6 +185,11 @@ models:
         data_tests:
           - not_null
           - relationships: {arguments: {to: ref('dim_hour'), field: hour_utc}}
+      - name: local_date
+        description: Europe/Berlin calendar date of the hour. The time dimension of the semantic layer, so monthly prices line up with monthly bills.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_date'), field: date_day}}
       - name: price_eur_per_mwh
         description: Day-ahead price in EUR per MWh. Can be negative.
         data_tests: [not_null]

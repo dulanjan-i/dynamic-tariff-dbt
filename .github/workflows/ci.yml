@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-unit-tests:
+    name: sqlfluff and data-free pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Lint SQL
+        run: sqlfluff lint dbt/models dbt/macros dbt/tests
+      # No warehouse here: the loader and generator tests use fakes, the docs tests only parse the
+      # project. The metric reconciliation test skips itself.
+      - name: Python tests
+        run: pytest
+
+  dbt-build:
+    name: dbt build and metric reconciliation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      # Real prices are downloaded from SMARD at run time and never committed or uploaded
+      # (the licence of wholesale prices is under review, see the README).
+      - name: Load SMARD prices (real)
+        run: python -m pipelines.smard_prices
+      - name: Generate synthetic data
+        run: python -m scripts.generate_synthetic_data
+      - name: dbt build (models and tests)
+        working-directory: dbt
+        run: dbt build
+      - name: dbt docs
+        working-directory: dbt
+        run: dbt docs generate --static
+      # Now there is a warehouse and a catalog: the metric reconciliation and the
+      # "every real column is documented" test run for real.
+      - name: Python tests with warehouse
+        run: pytest -rs
+      - name: Upload dbt docs (no data inside)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-docs
+          path: dbt/target/static_index.html
+          if-no-files-found: error

@@ -13,8 +13,8 @@ hours as (
 
 select
     hour_utc,
-    {{ to_berlin_local('hour_utc') }}                          as hour_local,
-    cast({{ to_berlin_local('hour_utc') }} as date)            as local_date,
-    hour({{ to_berlin_local('hour_utc') }})                    as hour_of_day_local,
-    {{ utc_offset_hours('hour_utc') }}                         as utc_offset_hours
+    {{ to_berlin_local('hour_utc') }} as hour_local,
+    cast({{ to_berlin_local('hour_utc') }} as date) as local_date,
+    hour({{ to_berlin_local('hour_utc') }}) as hour_of_day_local,
+    {{ utc_offset_hours('hour_utc') }} as utc_offset_hours
 from hours
