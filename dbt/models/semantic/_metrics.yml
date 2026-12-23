@@ -50,15 +50,19 @@ metrics:
   - name: savings_from_shifting
     label: Savings from shifting (EUR)
     description: >
-      Dynamic contracts only. What consumption timing saved compared with buying the same kWh at the month's
-      average price. Signed. It reflects the assumed shifting behaviour of the synthetic customers.
+      Dynamic contracts only. The month's simple average price minus the price actually paid, times kWh, in
+      EUR. Signed. It measures consumption timing against the market average, not shifting against a
+      counterfactual: an ordinary evening-heavy load sits in above-average hours, so households that do not
+      shift show negative values. Slice by `household__has_flexible_load`.
     type: simple
     type_params:
       measure: savings_from_shifting_eur
 
   - name: avg_savings_per_dynamic_contract
     label: Average savings per dynamic-tariff contract per month (EUR)
-    description: Savings from shifting divided by the dynamic contracts active in the month.
+    description: >
+      Savings from shifting divided by the dynamic contracts active in the month. Group by
+      `metric_time__month`: without a time grouping it is the savings of the whole period per distinct contract.
     type: ratio
     type_params:
       numerator: savings_from_shifting

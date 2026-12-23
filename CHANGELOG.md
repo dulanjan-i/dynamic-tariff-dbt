@@ -6,6 +6,10 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
+First release: steps 1 to 4 of the plan plus the final README.
+
 ### Added
 - dlt pipeline `pipelines/smard_prices.py`: hourly DE-LU day-ahead prices from SMARD into `raw_smard.day_ahead_prices_hourly`.
 - `scripts/generate_synthetic_data.py`: synthetic households, tariffs, contracts (with churn and re-signs) and hourly smart-meter consumption into `raw_synthetic.*`.
@@ -24,3 +28,7 @@ All notable changes to this project are documented here. Format follows
 ### Changed
 - `fct_hourly_price` has a Berlin `local_date` column, the time dimension of the semantic layer.
 - All dbt SQL reformatted with sqlfluff (layout only, output unchanged).
+- README rewritten: what the model says and does not say, model lineage graph, one metric (`avg_savings_per_dynamic_contract`) traced from source to report with a worked example, limitations.
+
+### Fixed
+- Descriptions of `savings_from_shifting` said it measured the benefit of shifting. It measures consumption timing against the month's average price, which is negative for most households that do not shift. Metric and column descriptions, and the README, now say so.
