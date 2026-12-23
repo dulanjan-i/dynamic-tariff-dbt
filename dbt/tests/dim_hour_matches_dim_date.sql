@@ -3,10 +3,11 @@
 select
     d.date_day,
     d.hours_in_day,
-    count(h.hour_utc)                          as hours_found,
+    count(h.hour_utc) as hours_found,
     coalesce(sum(cast(h.is_repeated_hour as integer)), 0) as repeated_hours
 from {{ ref('dim_date') }} as d
-left join {{ ref('dim_hour') }} as h on h.local_date = d.date_day
+left join {{ ref('dim_hour') }} as h on d.date_day = h.local_date
 group by d.date_day, d.hours_in_day
-having count(h.hour_utc) <> d.hours_in_day
+having
+    count(h.hour_utc) <> d.hours_in_day
     or coalesce(sum(cast(h.is_repeated_hour as integer)), 0) <> case when d.hours_in_day = 25 then 1 else 0 end
