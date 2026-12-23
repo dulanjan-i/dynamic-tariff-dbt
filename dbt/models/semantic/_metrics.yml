@@ -1,0 +1,67 @@
+version: 2
+
+metrics:
+  - name: active_contracts
+    label: Active contracts
+    description: Contracts active in the month (distinct contracts with a bill row). Group by `metric_time__month`.
+    type: simple
+    type_params:
+      measure: contracts_billed
+
+  - name: revenue
+    label: Revenue (EUR)
+    description: Billed energy plus base fees, no VAT.
+    type: simple
+    type_params:
+      measure: total_bill_eur
+
+  - name: energy_consumed
+    label: Energy consumed (kWh)
+    description: Building block for the price metrics.
+    type: simple
+    type_params:
+      measure: energy_kwh
+
+  - name: billed_energy_cost
+    label: Billed energy cost (EUR)
+    description: Building block for `avg_price_paid_per_kwh`. Energy only, without base fees.
+    type: simple
+    type_params:
+      measure: billed_energy_cost_eur
+
+  - name: avg_price_paid_per_kwh
+    label: Average price paid (EUR/kWh)
+    description: >
+      Billed energy cost per kWh, as customers see it. For dynamic contracts it includes the surcharge,
+      so compare it with `avg_day_ahead_price` only together with the surcharge. Across both tariffs it
+      mixes tariff types, so group by `contract__tariff_type`.
+    type: ratio
+    type_params:
+      numerator: billed_energy_cost
+      denominator: energy_consumed
+
+  - name: avg_day_ahead_price
+    label: Average day-ahead price (EUR/kWh)
+    description: Simple average of the hourly day-ahead prices (DE-LU) over the period, in EUR per kWh.
+    type: simple
+    type_params:
+      measure: price_eur_per_kwh
+
+  - name: savings_from_shifting
+    label: Savings from shifting (EUR)
+    description: >
+      Dynamic contracts only. What consumption timing saved compared with buying the same kWh at the month's
+      average price. Signed. It reflects the assumed shifting behaviour of the synthetic customers.
+    type: simple
+    type_params:
+      measure: savings_from_shifting_eur
+
+  - name: avg_savings_per_dynamic_contract
+    label: Average savings per dynamic-tariff contract per month (EUR)
+    description: Savings from shifting divided by the dynamic contracts active in the month.
+    type: ratio
+    type_params:
+      numerator: savings_from_shifting
+      denominator:
+        name: active_contracts
+        filter: "{{ Dimension('contract__tariff_type') }} = 'dynamic'"
