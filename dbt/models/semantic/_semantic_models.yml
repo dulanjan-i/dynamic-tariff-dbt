@@ -42,7 +42,9 @@ semantic_models:
         agg: sum
         expr: total_bill_eur
       - name: savings_from_shifting_eur
-        description: Dynamic contracts only. Cost at the month's average price minus billed cost, in EUR. Signed.
+        description: >
+          Dynamic contracts only. Cost at the month's average price minus billed cost, in EUR. Signed. Measures
+          consumption timing against the market average, which includes the household's ordinary load profile.
         agg: sum
         expr: savings_from_shifting_eur
 

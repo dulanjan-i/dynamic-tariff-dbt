@@ -228,7 +228,8 @@ models:
       SYNTHETIC bills computed from real prices. Grain: one row per contract per Berlin calendar month
       in which the contract is active. The "dynamic only" columns are null for fixed contracts.
       `savings_from_shifting_eur` compares the household's own consumption timing with the monthly
-      market average. It is the effect of the assumed shifting behaviour, not a finding about real customers.
+      market average. It includes the household's ordinary load profile, so it is negative for most
+      households that do not shift, and it is not a finding about real customers.
     columns:
       - name: contract_id
         description: Contract. Together with `month_start_date` the key.
@@ -269,7 +270,8 @@ models:
       - name: savings_from_shifting_eur
         description: >
           Dynamic only. `energy_cost_at_avg_price_eur - billed_energy_cost_eur`. Positive when the household consumed
-          in hours cheaper than the monthly average, negative otherwise.
+          in hours cheaper than the monthly average, negative otherwise. Not the same as the benefit of shifting:
+          a household that never shifts is usually negative.
       - name: base_fee_eur
         description: Monthly base fee in EUR.
         data_tests: [not_null]
