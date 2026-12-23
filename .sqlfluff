@@ -1,0 +1,12 @@
+[sqlfluff]
+dialect = duckdb
+templater = jinja
+max_line_length = 120
+# ST06 would reorder SELECT columns; column order in the marts is deliberate (keys first).
+exclude_rules = ST06
+
+[sqlfluff:templater:jinja]
+load_macros_from_path = dbt/macros
+
+[sqlfluff:indentation]
+tab_space_size = 4
