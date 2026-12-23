@@ -6,6 +6,9 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- `LICENSE`: PolyForm Noncommercial License 1.0.0, and a licence section in the README.
+
 ## [0.1.0] - 2026-12-23
 
 First release: steps 1 to 4 of the plan plus the final README.
