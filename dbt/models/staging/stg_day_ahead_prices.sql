@@ -2,7 +2,7 @@
 select
     bidding_zone,
     hour_utc,
-    {{ to_berlin_local('hour_utc') }}  as hour_local,
+    {{ to_berlin_local('hour_utc') }} as hour_local,
     {{ utc_offset_hours('hour_utc') }} as utc_offset_hours,
     price_eur_per_mwh
 from {{ source('smard', 'day_ahead_prices_hourly') }}

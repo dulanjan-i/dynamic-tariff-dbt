@@ -4,6 +4,6 @@ select
     household_id,
     tariff_id,
     start_date as contract_start_date,
-    end_date   as contract_end_date,
+    end_date as contract_end_date,
     monthly_base_fee_eur
 from {{ source('synthetic', 'contracts') }}
