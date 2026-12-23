@@ -16,3 +16,11 @@ All notable changes to this project are documented here. Format follows
 - Intermediate models: `int_hour_spine` (generated from the study-period variables), `int_public_holidays`, `int_meter_readings_with_contract`, `int_hourly_day_ahead_cost`.
 - Marts: `dim_date`, `dim_hour`, `dim_household`, `dim_tariff`, `dim_contract`, `fct_hourly_price`, `fct_hourly_consumption`, `fct_monthly_bill`, each with its grain in the YAML description.
 - 16 singular dbt tests (129 tests in total): no missing or duplicate price hours across DST, price bounds, no overlapping contracts, rolling average recomputed independently, bill reconciles to hourly readings.
+- Semantic layer: semantic models `monthly_bill`, `contract`, `household`, `day_ahead_price` with `dim_date` as time spine, and metrics `active_contracts`, `revenue`, `avg_price_paid_per_kwh`, `avg_day_ahead_price`, `savings_from_shifting`, `avg_savings_per_dynamic_contract` (plus helpers `energy_consumed`, `billed_energy_cost`).
+- `tests/test_metrics_reconcile.py` (every metric and month against plain SQL on the raw tables) and `tests/test_dbt_docs.py` (grain and descriptions everywhere).
+- GitHub Actions CI (`.github/workflows/ci.yml`) and sqlfluff (`.sqlfluff`).
+- `dbt-metricflow` and `sqlfluff` as dev dependencies.
+
+### Changed
+- `fct_hourly_price` has a Berlin `local_date` column, the time dimension of the semantic layer.
+- All dbt SQL reformatted with sqlfluff (layout only, output unchanged).
