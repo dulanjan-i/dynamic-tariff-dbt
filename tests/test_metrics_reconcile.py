@@ -7,6 +7,7 @@ and skips otherwise, so a plain `pytest` on a fresh checkout stays data-free.
 """
 
 import csv
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "data" / "warehouse.duckdb"
 DBT_DIR = ROOT / "dbt"
 MF = ROOT / ".venv" / "bin" / "mf"
+MF = MF if MF.exists() else Path(shutil.which("mf") or "mf")  # a CI runner has no .venv
 
 METRICS = [
     "active_contracts", "revenue", "energy_consumed", "billed_energy_cost", "avg_price_paid_per_kwh",
@@ -84,7 +86,7 @@ def mf_query(tmp_path):
         return {row["metric_time__month"][:10]: row for row in csv.DictReader(f)}
 
 
-@pytest.mark.skipif(not (DB.exists() and MF.exists() and (DBT_DIR / "target" / "semantic_manifest.json").exists()),
+@pytest.mark.skipif(not (DB.exists() and shutil.which(str(MF)) and (DBT_DIR / "target" / "semantic_manifest.json").exists()),
                     reason="needs the built warehouse, mf and a parsed dbt project")
 def test_every_metric_matches_plain_sql_on_the_raw_tables(tmp_path):
     con = duckdb.connect(str(DB), read_only=True)
