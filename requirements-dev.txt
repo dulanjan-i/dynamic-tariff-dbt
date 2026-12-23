@@ -1,2 +1,3 @@
 -r requirements.txt
 pytest==9.2.0
+dbt-metricflow==0.16.0   # the `mf` command, to query metrics (metricflow itself comes with dbt-core)
