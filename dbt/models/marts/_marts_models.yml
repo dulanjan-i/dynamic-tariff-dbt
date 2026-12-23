@@ -5,10 +5,13 @@ models:
   - name: dim_date
     description: >
       Calendar dimension. Grain: one row per Europe/Berlin calendar day of the study period.
-      Public holidays are nationwide only (no regional holidays).
+      Public holidays are nationwide only (no regional holidays). Also the time spine of the semantic layer.
+    time_spine:
+      standard_granularity_column: date_day
     columns:
       - name: date_day
         description: The Berlin calendar date. Primary key.
+        granularity: day
         data_tests: [unique, not_null]
       - name: year_number
         description: Calendar year.
