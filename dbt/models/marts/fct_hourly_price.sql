@@ -1,6 +1,7 @@
 select
     bidding_zone,
     hour_utc,
+    cast(hour_local as date) as local_date,
     price_eur_per_mwh,
     price_eur_per_mwh / 10.0 as price_ct_per_kwh,
     -- Rolling 7-day average: the 168 hours up to and including this one. Null until 168 hours exist.
