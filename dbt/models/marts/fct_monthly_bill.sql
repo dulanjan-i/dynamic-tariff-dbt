@@ -69,6 +69,8 @@ select
     tariff_id,
     month_start_date,
     consumption_kwh,
+    -- The consumption priced at the hourly day-ahead price, for every contract (no surcharge).
+    day_ahead_cost_eur,
     -- kWh-weighted day-ahead price of what this contract actually consumed.
     day_ahead_cost_eur * 1000.0 / nullif(consumption_kwh, 0) as avg_day_ahead_price_paid_eur_per_mwh,
     avg_day_ahead_price_eur_per_mwh,

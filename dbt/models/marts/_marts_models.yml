@@ -254,6 +254,11 @@ models:
       - name: consumption_kwh
         description: Energy consumed in the month in kWh. Null would mean a contract-month without readings.
         data_tests: [not_null]
+      - name: day_ahead_cost_eur
+        description: >
+          Consumption priced at the hourly day-ahead price in EUR, for every contract. Exchange component only,
+          without surcharge or flat price.
+        data_tests: [not_null]
       - name: avg_day_ahead_price_paid_eur_per_mwh
         description: kWh-weighted day-ahead price of the consumption (exchange component only, no surcharge).
         data_tests: [not_null]
