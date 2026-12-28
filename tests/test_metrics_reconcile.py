@@ -100,3 +100,56 @@ def test_every_metric_matches_plain_sql_on_the_raw_tables(tmp_path):
         row = actual[str(mon)]
         for name, want in zip(columns, values):
             assert float(row[name]) == pytest.approx(want, rel=1e-6, abs=1e-9), f"{name} in {mon}"
+
+
+# The exchange price metrics are sliced by tariff and household type, so they get their own check:
+# per month, per tariff type and per "has an EV or heat pump", again from the raw tables only.
+SLICE_SQL = """
+with hours as (
+    select date_trunc('month', timezone('Europe/Berlin', m.hour_utc))::date as mon,
+           t.tariff_type, (h.has_ev or h.has_heat_pump) as flex,
+           m.kwh, m.kwh * p.price_eur_per_mwh / 1000.0 as exchange_cost
+    from raw_synthetic.smart_meter_hourly m
+    join raw_smard.day_ahead_prices_hourly p on p.hour_utc = m.hour_utc
+    join raw_synthetic.households h on h.household_id = m.household_id
+    join raw_synthetic.contracts c
+      on c.household_id = m.household_id
+     and timezone('Europe/Berlin', m.hour_utc)::date >= c.start_date
+     and (c.end_date is null or timezone('Europe/Berlin', m.hour_utc)::date <= c.end_date)
+    join raw_synthetic.tariffs t on t.tariff_id = c.tariff_id
+)
+select mon, tariff_type, flex, sum(exchange_cost) / sum(kwh) as price
+from hours group by all order by all
+"""
+
+
+def mf_slice(tmp_path, metrics, group_by):
+    out = tmp_path / f"{metrics}.csv"
+    args = [str(MF), "query", "--metrics", metrics, "--group-by", group_by, "--csv", str(out)]
+    subprocess.run(args, cwd=DBT_DIR, check=True, capture_output=True, text=True)
+    with open(out) as f:
+        return list(csv.DictReader(f))
+
+
+@pytest.mark.skipif(not (DB.exists() and shutil.which(str(MF)) and (DBT_DIR / "target" / "semantic_manifest.json").exists()),
+                    reason="needs the built warehouse, mf and a parsed dbt project")
+def test_exchange_price_metrics_match_plain_sql_per_tariff_and_household_type(tmp_path):
+    con = duckdb.connect(str(DB), read_only=True)
+    raw = {(str(mon), tariff, bool(flex)): price for mon, tariff, flex, price in con.execute(SLICE_SQL).fetchall()}
+    con.close()
+    by_slice = mf_slice(tmp_path, "avg_exchange_price_paid",
+                        "metric_time__month,contract__tariff_type,household__has_flexible_load")
+    assert len(by_slice) == len(raw) == 24 * 4, "24 months x 2 tariffs x 2 household types"
+    for row in by_slice:
+        key = (row["metric_time__month"][:10], row["contract__tariff_type"],
+               row["household__has_flexible_load"] in ("True", "true", "1"))
+        assert float(row["avg_exchange_price_paid"]) == pytest.approx(raw[key], rel=1e-6), key
+
+    gap = mf_slice(tmp_path, "dynamic_vs_fixed_exchange_price_gap",
+                   "metric_time__month,household__has_flexible_load")
+    assert len(gap) == 24 * 2
+    for row in gap:
+        mon = row["metric_time__month"][:10]
+        flex = row["household__has_flexible_load"] in ("True", "true", "1")
+        want = raw[(mon, "dynamic", flex)] - raw[(mon, "fixed", flex)]
+        assert float(row["dynamic_vs_fixed_exchange_price_gap"]) == pytest.approx(want, rel=1e-6, abs=1e-9), (mon, flex)

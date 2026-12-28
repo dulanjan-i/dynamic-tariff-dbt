@@ -6,14 +6,15 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
+First release: steps 1 to 4 of the plan, the final README, the licence and the dynamic-vs-fixed metric.
+
 ### Added
+- Metrics `avg_exchange_price_paid` and `dynamic_vs_fixed_exchange_price_gap` (dynamic minus fixed, sliced by household type), building block `day_ahead_cost`, and a reconciliation test of both against plain SQL per month, tariff and household type.
+- Column `day_ahead_cost_eur` in `fct_monthly_bill`.
+- License badge in the README.
 - `LICENSE`: PolyForm Noncommercial License 1.0.0, and a licence section in the README.
-
-## [0.1.0] - 2026-12-23
-
-First release: steps 1 to 4 of the plan plus the final README.
-
-### Added
 - dlt pipeline `pipelines/smard_prices.py`: hourly DE-LU day-ahead prices from SMARD into `raw_smard.day_ahead_prices_hourly`.
 - `scripts/generate_synthetic_data.py`: synthetic households, tariffs, contracts (with churn and re-signs) and hourly smart-meter consumption into `raw_synthetic.*`.
 - 26 data-free pytest tests for both.
