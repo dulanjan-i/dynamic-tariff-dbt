@@ -41,6 +41,12 @@ semantic_models:
         description: Billed energy plus base fees in EUR, no VAT.
         agg: sum
         expr: total_bill_eur
+      - name: day_ahead_cost_eur
+        description: >
+          The consumption priced at the hourly day-ahead price, in EUR. Exchange component only, without
+          surcharge. Computed for every contract, fixed or dynamic, so the timing of fixed customers can be compared.
+        agg: sum
+        expr: day_ahead_cost_eur
       - name: savings_from_shifting_eur
         description: >
           Dynamic contracts only. Cost at the month's average price minus billed cost, in EUR. Signed. Measures

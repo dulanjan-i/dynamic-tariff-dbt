@@ -69,3 +69,40 @@ metrics:
       denominator:
         name: active_contracts
         filter: "{{ Dimension('contract__tariff_type') }} = 'dynamic'"
+
+  - name: day_ahead_cost
+    label: Day-ahead cost of consumption (EUR)
+    description: Building block for `avg_exchange_price_paid`. Consumption priced at the hourly day-ahead price, any tariff.
+    type: simple
+    type_params:
+      measure: day_ahead_cost_eur
+
+  - name: avg_exchange_price_paid
+    label: Average exchange price paid (EUR/kWh)
+    description: >
+      kWh-weighted day-ahead price of the consumption, without surcharge or flat price, so it is comparable
+      across tariffs. It is lower when a household consumes in cheaper hours. Group by `contract__tariff_type`
+      and `household__has_flexible_load`.
+    type: ratio
+    type_params:
+      numerator: day_ahead_cost
+      denominator: energy_consumed
+
+  - name: dynamic_vs_fixed_exchange_price_gap
+    label: Dynamic minus fixed exchange price paid (EUR/kWh)
+    description: >
+      Average exchange price paid by dynamic contracts minus that of fixed contracts, in EUR/kWh. Negative means
+      dynamic customers consumed in cheaper hours. Always group by `household__has_flexible_load`: across all
+      households it compares different kinds of households and the tariff draw is random. For households without
+      flexible load it should be close to zero (the control). SYNTHETIC: the difference for flexible households
+      is built in by the generator and is not evidence about real customers.
+    type: derived
+    type_params:
+      expr: dynamic_price - fixed_price
+      metrics:
+        - name: avg_exchange_price_paid
+          alias: dynamic_price
+          filter: "{{ Dimension('contract__tariff_type') }} = 'dynamic'"
+        - name: avg_exchange_price_paid
+          alias: fixed_price
+          filter: "{{ Dimension('contract__tariff_type') }} = 'fixed'"
